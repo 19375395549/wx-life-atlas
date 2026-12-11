@@ -275,21 +275,53 @@ async function queryAll(env,id){
 const GOAL_CODE = /^G00[123]-\d{2,}$/;
 function asGoal(page){const p=page.properties||{};const code=readPlain(p[GOAL_FIELDS.id]).trim();return {id:code||page.id,pageId:page.id,name:readPlain(p[GOAL_FIELDS.name]),parent:readPlain(p[GOAL_FIELDS.parent]),branch:readSelect(p[GOAL_FIELDS.branch])||(GOAL_CODE.test(code)?code.slice(0,4):''),budget:numberOrNull(p[GOAL_FIELDS.budget]?.number),type:readSelect(p[GOAL_FIELDS.type]),actual:numberOrNull(p[GOAL_FIELDS.actual]?.number),note:readPlain(p[GOAL_FIELDS.note]??p['说明'])};}
 function asPain(page,idByPage){const p=page.properties||{};const relation=p[PAIN_FIELDS.relation];const related=(relation?.relation||[]).map(x=>idByPage[x.id]).filter(Boolean);const listed=readPlain(p[PAIN_FIELDS.links]).split(/[，,\s]+/).filter(x=>/^G00[123]-\d{2,}$/.test(x));const tierName=readSelect(p[PAIN_FIELDS.tier]);const tier=tierName;return {id:readPlain(p[PAIN_FIELDS.id]),pageId:page.id,name:readPlain(p[PAIN_FIELDS.name]),tier,note:readPlain(p[PAIN_FIELDS.note]),links:[...new Set(Array.isArray(relation?.relation)?related:listed)]};}
+const REGISTER_ORDER_CODE='CAT:REGISTER-ORDER';
+function registerOrderPage(pages,fields){
+ return pages.filter(page=>readPlain(page.properties?.[fields.id])===REGISTER_ORDER_CODE).sort((a,b)=>String(b.last_edited_time||'').localeCompare(String(a.last_edited_time||''))||a.id.localeCompare(b.id))[0];
+}
+function registerOrderRows(rows,page,fields){
+ let ids=[];
+ try{const data=JSON.parse(readPlain(page?.properties?.[fields.note]));if(Array.isArray(data))ids=data;}catch{}
+ const rank=new Map(ids.filter(id=>typeof id==='string').map((id,index)=>[id,index]));
+ return [...rows].sort((a,b)=>(rank.get(a.id)??Infinity)-(rank.get(b.id)??Infinity)||0);
+}
+function moveRegisterId(ids,moved,anchor,after){
+ if(typeof moved!=='string'||typeof anchor!=='string'||typeof after!=='boolean'||moved===anchor||!ids.includes(moved)||!ids.includes(anchor))throw Object.assign(new Error('排序记录已变化，请刷新后重试'),{status:409});
+ const result=ids.filter(id=>id!==moved);
+ result.splice(result.indexOf(anchor)+(after?1:0),0,moved);
+ return result;
+}
+async function saveRegisterOrder(env,kind,data){
+ const fields=kind==='goals'?GOAL_FIELDS:PAIN_FIELDS;
+ const source=kind==='goals'?env.NOTION_GOALS_SOURCE_ID:env.NOTION_PAINS_SOURCE_ID;
+ const pages=await queryAll(env,source),page=registerOrderPage(pages,fields);
+ const rows=kind==='goals'?pages.map(asGoal).filter(g=>GOAL_CODE.test(g.id)||(g.id===g.pageId&&g.name.trim())).sort(compareGoals):pages.map(p=>asPain(p,{})).filter(p=>/^P\d{3,}$/.test(p.id)).sort((a,b)=>a.id.localeCompare(b.id,'en',{numeric:true})||a.pageId.localeCompare(b.pageId,'en'));
+ const ids=[...new Set(registerOrderRows(rows,page,fields).map(row=>row.id))];
+ const ordered=moveRegisterId(ids,data.moved,data.anchor,data.after),serialized=JSON.stringify(ordered);
+ if(serialized.length>150000)throw Object.assign(new Error('登记簿排序记录过长'),{status:400});
+ const chunks=serialized.match(/[\s\S]{1,1800}/g)||[];
+ const props={[fields.note]:{rich_text:chunks.map(content=>({type:'text',text:{content}}))}};
+ if(page)await notion(env,'/pages/'+page.id,{method:'PATCH',body:{properties:props}});
+ else await notion(env,'/pages',{method:'POST',body:{parent:{type:'data_source_id',data_source_id:source},properties:{...props,[fields.id]:textValue(REGISTER_ORDER_CODE),[fields.name]:titleValue('登记簿排序（系统）')}}});
+ return ordered;
+}
 async function state(env){
   const [goalPages,painPages]=await Promise.all([queryAll(env,env.NOTION_GOALS_SOURCE_ID),queryAll(env,env.NOTION_PAINS_SOURCE_ID)]);
   const rootPage=goalPages.find(page=>readPlain(page.properties?.[GOAL_FIELDS.id])===CATEGORY_PREFIX+GOAL_ROOT);
   const goalRoot={id:GOAL_ROOT,name:readPlain(rootPage?.properties?.[GOAL_FIELDS.name]).trim()||'无邪人生目标树',pageId:rootPage?.id};
   const legacyPainCategories=categoriesFromPages('pains',painPages);
   const hierarchy={goals:categoriesFromPages('goals',goalPages),pains:[...PAIN_LEVELS].map(([id,name],order)=>({id,name:name.slice(3),parent:'',order}))};
-  const goals=goalPages.map(asGoal).filter(g=>GOAL_CODE.test(g.id)||(g.id===g.pageId&&g.name.trim()))
+  let goals=goalPages.map(asGoal).filter(g=>GOAL_CODE.test(g.id)||(g.id===g.pageId&&g.name.trim()))
     .map(goal=>{const category=goalCategory(goal,hierarchy.goals);return {...goal,category,financeKind:financeKindForCategory(category,hierarchy.goals)};}).sort(compareGoals);
+  goals=registerOrderRows(goals,registerOrderPage(goalPages,GOAL_FIELDS),GOAL_FIELDS);
   // Category associations are real Notion relations, not synthetic financial rows.
   const linkTargets=[...hierarchy.goals.filter(c=>c.pageId).map(c=>({...c,category:c.parent,categoryTarget:true,financeKind:financeKindForCategory(c.id,hierarchy.goals)})),...goals];
   const byId=Object.fromEntries(linkTargets.map(g=>[g.pageId,g.id]));
-  const pains=painPages.map(p=>asPain(p,byId)).filter(p=>/^P\d{3,}$/.test(p.id)).map(pain=>{
+  let pains=painPages.map(p=>asPain(p,byId)).filter(p=>/^P\d{3,}$/.test(p.id)).map(pain=>{
     const category=normalizePainLevel(pain.tier,legacyPainCategories);
     return {...pain,category};
   }).sort((a,b)=>a.id.localeCompare(b.id,'en',{numeric:true})||a.pageId.localeCompare(b.pageId,'en'));
+  pains=registerOrderRows(pains,registerOrderPage(painPages,PAIN_FIELDS),PAIN_FIELDS);
   return {ok:true,version:'V2.0.3',goals,pains,hierarchy,goalRoot,linkTargets,summary:{goalCount:goals.length,painCount:pains.length,...financialSummary(goals,hierarchy.goals)}};
 }
 function compareGoals(a,b){
@@ -416,6 +448,8 @@ async function api(request,env,url){
   const origin=request.headers.get('Origin');if((method==='DELETE'&&origin!==url.origin)||(origin&&origin!==url.origin))return fail('拒绝跨站登记请求',403);
   try{
     if(method==='GET'&&path==='/api/state')return json(await state(env));
+    const reorderMatch=path.match(/^\/api\/register-order\/(goals|pains)$/);
+    if(method==='PATCH'&&reorderMatch){const data=await bodyJson(request);return json({ok:true,order:await saveRegisterOrder(env,reorderMatch[1],data)});}
     if(method==='GET'&&path==='/api/health'){
       const [g,p]=await Promise.all([queryAll(env,env.NOTION_GOALS_SOURCE_ID),queryAll(env,env.NOTION_PAINS_SOURCE_ID)]);
       const count=(pages,field)=>pages.filter(page=>!readPlain(page.properties?.[field]).startsWith(CATEGORY_PREFIX)).length;

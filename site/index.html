@@ -64,6 +64,11 @@ if (readOnlyView) document.documentElement.dataset.readOnly = '';
 #record-editor fieldset label{display:flex;align-items:center;gap:8px;margin:4px 0}
 #record-editor textarea{min-height:70px}
 #record-editor .danger{color:#ffb5b5;border-color:#9a525a}
+.register-grip{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;min-width:25px;min-height:30px;color:#8aadb8;cursor:grab;touch-action:none;user-select:none;font-size:20px;line-height:1}
+.pain-item[data-record-id]{position:relative;padding-right:39px}.pain-item .register-grip{position:absolute;top:5px;right:5px}
+.register-card-dragging{opacity:.45;cursor:grabbing!important}
+.register-card-target{outline:2px solid #8ce9cf;outline-offset:-2px;background:#23454a!important}
+.register-reordering{user-select:none;cursor:grabbing}
 </style><link rel="manifest" href="/manifest.webmanifest">
 <meta name="theme-color" content="#080d16">
 </head><body><main><header><div class="row"><span class="eyebrow">◈ &nbsp; WUXIE / LIFE ATLAS</span><b>人生规划控制台</b></div><small class="editor-only">V2.0.3 &nbsp; / &nbsp; Notion双向同步</small><small class="public-only">公开查看</small></header><div id="cloud-state" class="cloud-state wait" role="status" aria-live="polite">正在验证 Cloudflare Access 身份并连接 Notion 数据库……</div>
@@ -160,7 +165,14 @@ if(n.children.length){side.insertAdjacentHTML('beforeend',`<h3>下一级 <small>
 function budgetOrder(left,right){const a=left.budget,b=right.budget;return Number(b!=null)-Number(a!=null)||(b??0)-(a??0)||left.id.localeCompare(right.id,'en',{numeric:true})}
 function goalPath(n){const parts=[],seen=new Set();let parent=nodes.get(n?.parent);while(parent&&!seen.has(parent.id)&&parent!==root){seen.add(parent.id);parts.unshift(parent.name);parent=nodes.get(parent.parent)}return parts.join(' › ')||root.name}
 function underGoalCategory(n,id){if(!id)return true;const seen=new Set();let parent=nodes.get(n.parent);while(parent&&!seen.has(parent.id)){if(parent.id===id)return true;seen.add(parent.id);parent=nodes.get(parent.parent)}return false}
-function register(){const query=el('q').value.trim().toLowerCase();const matches=goals.filter(n=>underGoalCategory(n,el('filter').value)&&(goalPath(n)+' '+n.name).toLowerCase().includes(query)).sort(budgetOrder);el('matches').textContent=matches.length+' 项 · 按预算从高到低';el('register').replaceChildren(...matches.map(n=>{const item=button('',()=>editRegisteredGoal(n.id));item.className='item';item.innerHTML=`<span><small class="dim">${esc(goalPath(n))}</small><br>${esc(n.name)}</span><small>${n.budget==null?'金额待填写':money(n.budget)}</small>`;return item}));if(!matches.length)el('register').textContent='没有匹配的目标。'}
+function markRegisterCard(card,id){
+ card.dataset.recordId=id;
+ if(!readOnlyView){
+   const grip=document.createElement('span');grip.className='register-grip';grip.setAttribute('aria-hidden','true');grip.textContent='⠿';card.append(grip);
+ }
+ return card;
+}
+function register(){const query=el('q').value.trim().toLowerCase();const matches=goals.filter(n=>underGoalCategory(n,el('filter').value)&&(goalPath(n)+' '+n.name).toLowerCase().includes(query)).sort((a,b)=>(a.registerRank??Infinity)-(b.registerRank??Infinity)||budgetOrder(a,b));el('matches').textContent=matches.length+' 项';el('register').replaceChildren(...matches.map(n=>{const item=button('',()=>editRegisteredGoal(n.id));item.className='item';item.innerHTML=`<span><small class="dim">${esc(goalPath(n))}</small><br>${esc(n.name)}</span><small>${n.budget==null?'金额待填写':money(n.budget)}</small>`;return markRegisterCard(item,n.id)}));if(!matches.length)el('register').textContent='没有匹配的目标。'}
 function refresh(){el('count').textContent=Object.keys(records).length+' / '+goals.length;detail();register();draw()}
 function simulate(){const salary=el('salary').valueAsNumber;el('scenario').textContent=Number.isFinite(salary)&&salary>=0?`每月仅扣消费后：${money(salary-8168716/720)}　｜　60 年扣除消费及投资本金后：${money(salary*720-8198716)}　｜　再预留温饱备用金后：${money(salary*720-8361716)}`:'请输入非负月薪。'}el('salary').oninput=simulate;simulate();el('filter').onchange=register;el('q').oninput=register;el('home').onclick=()=>route(root.id);el('back').onclick=()=>selected.parent&&route(selected.parent);
 el('exporter').onclick=()=>{const anchor=document.createElement('a');const url=URL.createObjectURL(new Blob([JSON.stringify({version:'V1.7',records},null,2)],{type:'application/json'}));anchor.href=url;anchor.download='无邪目标树-V1.7-实际记录.json';anchor.click();setTimeout(()=>URL.revokeObjectURL(url),2000)};el('importer').onclick=()=>el('file').click();el('file').onchange=async()=>{try{const file=el('file').files[0];if(!file)return;if(file.size>100000)throw Error();const data=JSON.parse(await file.text());if(data.version!=='V1.7'||!data.records||typeof data.records!=='object'||Array.isArray(data.records)||Object.entries(data.records).some(([id,val])=>!valid(id,val)))throw Error();if(Object.keys(data.records).some(id=>id in records&&records[id]!==data.records[id])&&!confirm('备份含不同的实际值，要覆盖这些同一目标的记录吗？'))return;Object.assign(records,data.records);save()}catch{el('msg').textContent='无法读取备份：请使用 V1.7 导出的有效记录。'}finally{el('file').value=''}};
@@ -335,7 +347,7 @@ function painLinkLabel(goal){
 function renderPainDetail(){const p=painById(painFocus);if(!p){el('pain-detail').textContent='请选择痛点';return}const linked=linkedIds(p);const box=el('pain-detail');box.innerHTML='<small class="section-kicker">痛点详情</small><h3>'+esc(p.name)+'</h3><p class="tiny">'+esc(painPath(p.tier))+'</p><p>'+esc(p.note||'具体情况待补充。')+'</p><h3>对应目标</h3><div class="mapped" id="mapped-goals"></div><div class="map-add"><select id="pain-select-goal" aria-label="选择要关联的目标"><option value="">选择已有目标…</option></select><button type="button" class="primary" id="pain-link">关联目标</button></div><p class="tiny">不能直接对应的痛点，先保留“待登记目标”；新增目标后再关联。关联不等于已经解决。</p>';
 const area=el('mapped-goals');if(!linked.length)area.innerHTML='<span class="tiny">待登记对应目标</span>';else for(const id of linked){let b=document.createElement('button');b.className='chip';b.textContent=nodes.get(id).name;b.title='点击查看对应目标';b.onclick=()=>route(id);area.append(b)}
 const opts=el('pain-select-goal');for(const goal of painLinkTargets(cloudSnapshot)){const opt=document.createElement('option');opt.value=goal.id;opt.textContent=painLinkLabel(goal);opts.append(opt)}el('pain-link').onclick=()=>{const id=opts.value;if(!id||linked.includes(id))return;const arr=Array.isArray(painLinks[p.id])?painLinks[p.id]:[];painLinks[p.id]=[...new Set([...arr,id])];persistV18(linksKey,painLinks);renderPain()}}
-function renderPainRegister(){let query=el('pain-q').value.trim().toLowerCase();const items=allPains().filter(p=>(painTierFilter===null||belongsToPainCategory(p.tier,painTierFilter))&&[p.name,painPath(p.tier),...linkedIds(p).map(id=>nodes.get(id)?.name||'')].join(' ').toLowerCase().includes(query)).sort((a,b)=>a.id.localeCompare(b.id,'en',{numeric:true}));el('pain-count-note').textContent=allPains().length+' 个痛点';el('pain-matches').textContent='匹配 '+items.length+' 项';const target=el('pain-register');target.replaceChildren();for(const p of items){const b=document.createElement('button');b.className='item pain-item'+(painFocus===p.id?' active-pain':'');b.innerHTML='<small>'+esc(painPath(p.tier))+'</small><strong>'+esc(p.name)+'</strong><span class="tag">'+(linkedIds(p).length?linkedIds(p).map(id=>esc(nodes.get(id)?.name||'')).join('、'):'待登记对应目标')+'</span>';b.onclick=()=>{painFocus=p.id;renderPain();openRecordEditor('pains',p.id)};target.append(b)}if(!items.length)target.textContent='没有匹配的痛点。'}
+function renderPainRegister(){let query=el('pain-q').value.trim().toLowerCase();const items=allPains().filter(p=>(painTierFilter===null||belongsToPainCategory(p.tier,painTierFilter))&&[p.name,painPath(p.tier),...linkedIds(p).map(id=>nodes.get(id)?.name||'')].join(' ').toLowerCase().includes(query));el('pain-count-note').textContent=allPains().length+' 个痛点';el('pain-matches').textContent='匹配 '+items.length+' 项';const target=el('pain-register');target.replaceChildren();for(const p of items){const b=document.createElement('button');b.className='item pain-item'+(painFocus===p.id?' active-pain':'');b.innerHTML='<small>'+esc(painPath(p.tier))+'</small><strong>'+esc(p.name)+'</strong><span class="tag">'+(linkedIds(p).length?linkedIds(p).map(id=>esc(nodes.get(id)?.name||'')).join('、'):'待登记对应目标')+'</span>';b.onclick=()=>{painFocus=p.id;renderPain();openRecordEditor('pains',p.id)};target.append(markRegisterCard(b,p.id))}if(!items.length)target.textContent='没有匹配的痛点。'}
 function renderPain(){
  const eligible=pain=>painTierFilter===null||belongsToPainCategory(pain.tier,painTierFilter);
  if(!allPains().some(pain=>pain.id===painFocus&&eligible(pain)))painFocus=allPains().find(eligible)?.id??null;
@@ -579,12 +591,12 @@ async function loadCloud(){
    nodes.delete(goal.id);
    const index=goals.indexOf(goal);if(index>=0)goals.splice(index,1);
  }
- for(const r of data.goals){
+ for(const [registerRank,r] of data.goals.entries()){
    const parentId=nodes.has(r.category)?r.category:(nodes.has(r.branch)?r.branch:root.id);
    if(!nodes.has(r.id)){
      add(r.id,r.name,nodes.has(parentId)?parentId:root.id,r.budget,r.note,r.branch==='G002'?'累计实际支出':r.branch==='G003'?'实际投入本金':'实际达成金额');
    }
-   const node=nodes.get(r.id);node.name=r.name;node.branch=r.branch||r.id.slice(0,4);node.budget=r.budget;node.note=r.note;node.financeKind=r.financeKind;node.measure=r.financeKind==='income'?'累计实际收入':'累计实际支出';
+   const node=nodes.get(r.id);node.name=r.name;node.branch=r.branch||r.id.slice(0,4);node.budget=r.budget;node.note=r.note;node.registerRank=registerRank;node.financeKind=r.financeKind;node.measure=r.financeKind==='income'?'累计实际收入':'累计实际支出';
    if(node.parent!==parentId||!nodes.get(parentId).children.includes(node)){
      const previous=nodes.get(node.parent);
      if(previous)previous.children=previous.children.filter(c=>c!==node);
@@ -812,10 +824,84 @@ function openRecordEditor(kind,id){
  };
  recordEditor.showModal();
 }
+// Pointer-based reordering: mouse can drag a card, touch uses the grip to preserve scrolling.
+let registerDrag=null,registerClickBlockedUntil=0;
+function bindRegisterDrag(list,kind){
+ if(readOnlyView)return;
+ let frame=0;
+ const cards=()=>[...list.querySelectorAll('[data-record-id]')];
+ function clear(d){
+   cancelAnimationFrame(frame);frame=0;
+   d.card.classList.remove('register-card-dragging');
+   d.target?.classList.remove('register-card-target');
+   list.classList.remove('register-reordering');
+   if(list.hasPointerCapture(d.pointerId))list.releasePointerCapture(d.pointerId);
+ }
+ function targetAt(d){
+   const hit=document.elementFromPoint(d.x,d.y)?.closest('[data-record-id]');
+   const next=hit&&hit!==d.card&&list.contains(hit)?hit:null;
+   if(d.target!==next){d.target?.classList.remove('register-card-target');d.target=next;next?.classList.add('register-card-target');}
+ }
+ function scrollFrame(){
+   const d=registerDrag;if(!d||d.list!==list||!d.started)return;
+   const rect=list.getBoundingClientRect();
+   if(d.x>=rect.left&&d.x<=rect.right&&d.y>=rect.top-24&&d.y<=rect.bottom+24){
+     if(d.y<rect.top+38)list.scrollTop-=8;
+     else if(d.y>rect.bottom-38)list.scrollTop+=8;
+   }
+   targetAt(d);frame=requestAnimationFrame(scrollFrame);
+ }
+ list.addEventListener('pointerdown',event=>{
+   if(registerDrag||!cloudReady||cloudBusy||cloudSyncing||!event.isPrimary||event.button!==0)return;
+   const card=event.target.closest('[data-record-id]');
+   if(!card||!list.contains(card)||(event.pointerType==='touch'&&!event.target.closest('.register-grip')))return;
+   registerDrag={list,kind,card,pointerId:event.pointerId,x:event.clientX,y:event.clientY,startX:event.clientX,startY:event.clientY,started:false,target:null};
+ });
+ window.addEventListener('pointermove',event=>{
+   const d=registerDrag;if(!d||d.list!==list||d.pointerId!==event.pointerId)return;
+   d.x=event.clientX;d.y=event.clientY;
+   if(!d.started){
+     if(Math.hypot(d.x-d.startX,d.y-d.startY)<6)return;
+     d.started=true;d.card.classList.add('register-card-dragging');list.classList.add('register-reordering');
+     try{list.setPointerCapture(d.pointerId)}catch{}
+     frame=requestAnimationFrame(scrollFrame);
+   }
+   if(event.cancelable)event.preventDefault();
+   targetAt(d);
+ },{passive:false});
+ function finish(event,cancelled=false){
+   const d=registerDrag;if(!d||d.list!==list||d.pointerId!==event.pointerId)return;
+   if(d.started&&!cancelled){d.x=event.clientX;d.y=event.clientY;targetAt(d);}
+   registerDrag=null;clear(d);
+   if(!d.started)return;
+   registerClickBlockedUntil=Date.now()+450;
+   if(event.cancelable)event.preventDefault();
+   if(cancelled||!d.target)return;
+   const visible=cards(),from=visible.indexOf(d.card),to=visible.indexOf(d.target);
+   if(from<0||to<0||from===to)return;
+   const moved=d.card.dataset.recordId,anchor=d.target.dataset.recordId,after=from<to;
+   void withCloudSave(async()=>{
+     const response=await cloudApi('/api/register-order/'+kind,'PATCH',{moved,anchor,after});
+     if(Array.isArray(response.order)){
+       const rank=new Map(response.order.map((id,index)=>[id,index]));
+       if(kind==='goals'){for(const goal of goals)goal.registerRank=rank.get(goal.id);register();}
+       else{painDefs.sort((a,b)=>(rank.get(a.id)??Infinity)-(rank.get(b.id)??Infinity)||0);renderPainRegister();}
+     }
+     return '已保存';
+   },null);
+ }
+ window.addEventListener('pointerup',event=>finish(event),{passive:false});
+ window.addEventListener('pointercancel',event=>finish(event,true));
+ list.addEventListener('lostpointercapture',event=>finish(event,true));
+ list.addEventListener('click',event=>{if(Date.now()<registerClickBlockedUntil){event.preventDefault();event.stopImmediatePropagation();}},true);
+ list.addEventListener('dragstart',event=>event.preventDefault());
+}
+bindRegisterDrag(el('register'),'goals');
+bindRegisterDrag(el('pain-register'),'pains');
 blockActions(true);
 // Notion 反向同步：手动刷新、切回网页、前台每60秒拉取。浏览器后台可暂停计时。
 async function syncFromNotion(source='manual'){
- if(cloudBusy||cloudSyncing)return;
+ if(cloudBusy||cloudSyncing||registerDrag)return;
  if(source!=='startup'&&source!=='manual'&&document.visibilityState!=='visible')return;
  // 不自动覆盖用户尚未保存的表单或弹窗输入。
  if(el('record-editor').open||categoryDialog.open){

@@ -65,6 +65,12 @@ for(const [amount,expected] of [[100000000,"1 亿"],[1000530000,"10.0053 亿"],[
 const incomeTitleSource=html.slice(html.indexOf('function incomeCategoryTitle('),html.indexOf('function renderFinancialDashboard('));
 const incomeTitle=vm.runInNewContext(incomeTitleSource+';incomeCategoryTitle');
 if(incomeTitle([{id:'G001',name:'搞钱计划'}])!=='搞钱计划'||incomeTitle([])!=='收入计划'||!html.includes("el('income-title').textContent=incomeCategoryTitle(activeHierarchy?.goals||[])"))throw Error('收入卡片未随分类名称同步');
+for(const name of ['bindRegisterDrag(','markRegisterCard(','pointercancel','registerRank','/api/register-order/'])if(!html.includes(name))throw Error('登记簿拖动排序缺失: '+name);
+const moveSource=worker.slice(worker.indexOf('function moveRegisterId('),worker.indexOf('async function saveRegisterOrder('));
+const moveId=vm.runInNewContext(moveSource+';moveRegisterId');
+if(JSON.stringify(moveId(['a','hidden','b','c'],'a','c',true))!==JSON.stringify(['hidden','b','c','a'])||JSON.stringify(moveId(['a','hidden','b','c'],'c','a',false))!==JSON.stringify(['c','a','hidden','b']))throw Error('拖动排序错误');
+let invalidRejected=false;try{moveId(['a','b'],'a','missing',false)}catch{invalidRejected=true}if(!invalidRejected)throw Error('无效排序未拒绝');
+if(!worker.includes("REGISTER_ORDER_CODE='CAT:REGISTER-ORDER'")||!worker.includes('registerOrderRows(pains')||!worker.includes('registerOrderRows(goals'))throw Error('Notion 排序持久化缺失');
 if(html.includes('id="category-order"'))throw Error('分类编辑器不应继续提供手工排序字段');
 if(/(?:ntn_|secret_)[a-zA-Z0-9]{20,}/.test(html+worker))throw Error('疑似将 Notion 密钥写入了 GitHub 源码');
 for(const match of html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi))new vm.Script(match[1]);
